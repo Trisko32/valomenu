@@ -93,7 +93,11 @@ static void vm_install_gesture(void) {
 }
 @end
 
+static uint64_t g_tickCounter = 0;
+static BOOL g_ever_locked = NO;
+
 static void vm_tick(void) {
+    g_tickCounter++;
     int tickResult = VMReaderTick();
     int n = 0;
     const VMEntity *ents = VMReaderEntities(&n);
@@ -103,15 +107,28 @@ static void vm_tick(void) {
         if (g_statusLabel) {
             NSString *state;
             UIColor *dotColor;
+            // Rotating spinner glyph proves the tick loop is running live.
+            static const char spin[] = "|/-\\";
+            char s = spin[g_tickCounter % 4];
             if (tickResult >= 0) {
-                state = [NSString stringWithFormat:@"VM: LOCKED  actors=%d  fov=%.0f", n, cam.fov];
-                dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0]; // green
+                state = [NSString stringWithFormat:@"%c VM LOCKED  actors=%d  fov=%.0f  tick=%llu",
+                         s, n, cam.fov, g_tickCounter];
+                dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
+                if (!g_ever_locked) {
+                    g_ever_locked = YES;
+                    // Auto-open menu the first time we actually lock onto the game.
+                    VMPresentMenu();
+                    g_menu_open = YES;
+                    AudioServicesPlayAlertSound(1013);
+                }
             } else if (tickResult == -1 || tickResult == -2) {
-                state = @"VM: locating GEngine...";
-                dotColor = [UIColor colorWithRed:1.0 green:0.6 blue:0.0 alpha:1.0]; // orange
+                state = [NSString stringWithFormat:@"%c VM scanning GEngine...  tick=%llu",
+                         s, g_tickCounter];
+                dotColor = [UIColor colorWithRed:1.0 green:0.6 blue:0.0 alpha:1.0];
             } else {
-                state = [NSString stringWithFormat:@"VM: in-game wait (err=%d)", tickResult];
-                dotColor = [UIColor colorWithRed:0.95 green:0.20 blue:0.20 alpha:1.0]; // red
+                state = [NSString stringWithFormat:@"%c VM wait (err=%d)  tick=%llu",
+                         s, tickResult, g_tickCounter];
+                dotColor = [UIColor colorWithRed:0.95 green:0.20 blue:0.20 alpha:1.0];
             }
             g_statusLabel.text = state;
             g_statusDot.backgroundColor = dotColor;
@@ -130,17 +147,23 @@ static void vm_bootstrap_ui(void) {
         return;
     }
     vm_install_gesture();
-    VMPresentMenu();
-    g_menu_open = YES;
+    // Menu stays CLOSED on launch — opens automatically on first successful GEngine lock
+    // (i.e. once you're past the download-data / loading screens). User can also 3-finger-tap.
+    g_menu_open = NO;
 
-    // Audible proof-of-life: BEEP BEEP (loud SMS alert tone x2)
     AudioServicesPlayAlertSound(1013);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{
         AudioServicesPlayAlertSound(1013);
     });
-    // Also vibrate (more robust than sound when in silent mode)
     AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
+
+    // Heartbeat pulse on the status dot — proves the dylib is alive every tick.
+    [UIView animateWithDuration:0.6
+                          delay:0
+                        options:UIViewAnimationOptionRepeat | UIViewAnimationOptionAutoreverse | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ g_statusDot.alpha = 0.25; }
+                     completion:nil];
 
     NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
     g_tickTimer = [NSTimer scheduledTimerWithTimeInterval:interval
