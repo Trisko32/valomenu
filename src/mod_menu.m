@@ -113,7 +113,12 @@ static UIWindowScene *vm_find_scene(void) {
 
 void VMPresentMenu(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (g_menuWindow) { g_menuWindow.hidden = NO; return; }
+        if (g_menuWindow) {
+            g_menuWindow.hidden = NO;
+            g_menuWindow.userInteractionEnabled = YES;
+            [g_menuWindow makeKeyAndVisible];
+            return;
+        }
         UIWindowScene *scene = vm_find_scene();
         if (!scene) return;
         g_menuWindow = [[UIWindow alloc] initWithWindowScene:scene];
@@ -121,9 +126,13 @@ void VMPresentMenu(void) {
         // Menu above the ESP overlay (10000) so its UISwitch children receive taps.
         g_menuWindow.windowLevel = (UIWindowLevel)10001;
         g_menuWindow.backgroundColor = UIColor.clearColor;
+        g_menuWindow.userInteractionEnabled = YES;
+        g_menuWindow.multipleTouchEnabled = YES;
         VMModMenuVC *vc = [VMModMenuVC new];
+        vc.view.userInteractionEnabled = YES;
+        vc.view.multipleTouchEnabled = YES;
         g_menuWindow.rootViewController = vc;
-        g_menuWindow.hidden = NO;
+        [g_menuWindow makeKeyAndVisible];
     });
 }
 
