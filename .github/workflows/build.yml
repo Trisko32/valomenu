@@ -11,30 +11,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install theos
+      - name: Install theos + iOS SDK
         run: |
           set -eo pipefail
           sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git ldid
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git ldid clang
           export THEOS=$HOME/theos
           echo "THEOS=$THEOS" >> $GITHUB_ENV
+          echo "$THEOS/bin" >> $GITHUB_PATH
           git clone --recursive https://github.com/theos/theos.git $THEOS
-          # iOS SDK (up to 17.x — sufficient for UIKit/CoreGraphics dylib)
-          cd $THEOS/sdks
-          curl -fsSL -o s.zip https://github.com/theos/sdks/archive/master.zip
-          unzip -q s.zip
-          mv sdks-master/iPhoneOS17.5.sdk . 2>/dev/null || mv sdks-master/iPhoneOS17.*.sdk . 2>/dev/null || true
-          mv sdks-master/iPhoneOS16.*.sdk . 2>/dev/null || true
-          rm -rf sdks-master s.zip
-          ls -la
+          curl -fsSL -o /tmp/sdks.tar.gz https://github.com/theos/sdks/archive/refs/heads/master.tar.gz
+          tar -xzf /tmp/sdks.tar.gz -C /tmp
+          mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || true
+          echo "=== SDKs installed ==="
+          ls -la $THEOS/sdks/ | grep -i iphoneos
 
       - name: Build
         run: |
           set -eo pipefail
           export THEOS=$HOME/theos
           export PATH=$THEOS/bin:$PATH
-          make clean
-          make package FINALPACKAGE=1 2>&1 | tee build.log | tail -120
+          make clean 2>&1 || true
+          make 2>&1 | tee build.log | tail -120
+          echo "=== Tree after build ==="
+          find .theos -name '*.dylib' 2>/dev/null | head -5
+          find packages -type f 2>/dev/null | head -5
 
       - name: Collect artifacts
         if: always()
