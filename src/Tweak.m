@@ -235,12 +235,17 @@ static void vm_ctor(void) {
                    dispatch_get_main_queue(), ^{
         vm_try_bootstrap(0);
     });
-    // Dump fires independently at 90s, regardless of UI state
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_SEC)),
-                   dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-        VMReaderInit();
-        VMReaderLocate();
-        VMReaderTick();
-        VMReaderDumpToFile();
-    });
+    // Multiple dumps over time — captures loader / lobby / in-game separately.
+    // Each dump saved with unique name: valomenu_dump_<seconds>s_<state>.txt
+    int64_t schedule[] = { 90, 180, 300, 480 };  // 1.5, 3, 5, 8 min
+    for (size_t i = 0; i < sizeof(schedule)/sizeof(schedule[0]); i++) {
+        int64_t when = schedule[i];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, when * NSEC_PER_SEC),
+                       dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            VMReaderInit();
+            VMReaderLocate();
+            VMReaderTick();
+            VMReaderDumpToFile();
+        });
+    }
 }

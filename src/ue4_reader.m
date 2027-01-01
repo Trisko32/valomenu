@@ -384,7 +384,20 @@ VMCamera VMReaderCamera(void) {
 
 static void vm_write_dump(NSString *content) {
     NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSString *path = [dirs.firstObject stringByAppendingPathComponent:@"valomenu_dump.txt"];
+    // Unique name per dump: tag with state + elapsed seconds
+    static NSDate *g_ctor_time = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ g_ctor_time = [NSDate date]; });
+    int elapsed = (int)[[NSDate date] timeIntervalSinceDate:g_ctor_time];
+
+    const char *state;
+    if (!g_gengine_slot) state = "orange";
+    else if (g_stats.totalActors < 5) state = "blue";
+    else if (g_stats.passedPlayerState == 0) state = "green_nopawns";
+    else state = "locked";
+
+    NSString *name = [NSString stringWithFormat:@"valomenu_dump_%ds_%s.txt", elapsed, state];
+    NSString *path = [dirs.firstObject stringByAppendingPathComponent:name];
     [content writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     NSLog(@"[valomenu] dumped to %@", path);
 }
