@@ -12,53 +12,63 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install theos + iOS SDK
+      - name: Install theos + iOS toolchain + SDK
         run: |
-          set -x
+          set -eox pipefail
+          exec > >(tee -a build.log) 2>&1
           sudo apt-get update -y
-          # Install core tools; ldid separately since availability varies.
-          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git clang
-          # Install ldid — try apt first, fall back to prebuilt binary.
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git clang xz-utils
           sudo apt-get install -y ldid || {
-            echo "ldid not in apt, fetching prebuilt..."
             curl -fsSL -o /tmp/ldid "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64"
             chmod +x /tmp/ldid
             sudo mv /tmp/ldid /usr/local/bin/ldid
           }
-          which ldid && ldid --help 2>&1 | head -3 || true
 
           export THEOS=$HOME/theos
           echo "THEOS=$THEOS" >> $GITHUB_ENV
           echo "$THEOS/bin" >> $GITHUB_PATH
           git clone --recursive https://github.com/theos/theos.git $THEOS
-          echo "=== theos clone done ==="
 
-          # Install iOS toolchain for Linux (theos expects $THEOS/toolchain/linux/iphone/bin/clang)
-          mkdir -p $THEOS/toolchain/linux
-          cd $THEOS/toolchain/linux
-          curl -fsSL -o iOSToolchain.tar.xz \
-            "https://github.com/L1ghtmann/llvm-project/releases/download/swift-5.9-DEVELOPMENT-SNAPSHOT-2023-09-11-a/iOSToolchain.tar.xz"
-          tar -xf iOSToolchain.tar.xz
-          mv iOSToolchain iphone || mv *Toolchain iphone || true
-          ls iphone/bin/ | head -10
-          rm -f iOSToolchain.tar.xz
+          # iOS toolchain — follow redirects, stream-extract
+          mkdir -p $THEOS/toolchain
+          cd $THEOS/toolchain
+          echo "=== Downloading iOSToolchain.tar.xz ==="
+          curl -fvL -o /tmp/iOSToolchain.tar.xz \
+            "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain.tar.xz" 2>&1 | tail -20
+          ls -la /tmp/iOSToolchain.tar.xz
+          echo "=== Extracting ==="
+          tar -xJf /tmp/iOSToolchain.tar.xz -C $THEOS/toolchain
+          echo "=== After extraction: listing toolchain dir ==="
+          ls -la $THEOS/toolchain/
+          # The tar typically creates "iOSToolchain/" folder — move to linux/iphone
+          EXTRACTED=$(ls -d $THEOS/toolchain/*Toolchain* 2>/dev/null | head -1)
+          echo "EXTRACTED=$EXTRACTED"
+          if [ -n "$EXTRACTED" ]; then
+            mkdir -p $THEOS/toolchain/linux
+            mv "$EXTRACTED" $THEOS/toolchain/linux/iphone
+          fi
+          echo "=== Final toolchain layout ==="
+          ls -la $THEOS/toolchain/linux/iphone/bin/ 2>&1 | head -20
+          test -x $THEOS/toolchain/linux/iphone/bin/clang
+          echo "=== clang version ==="
+          $THEOS/toolchain/linux/iphone/bin/clang --version
 
-          # Install SDKs
+          # SDKs
           curl -fsSL -o /tmp/sdks.tar.gz https://github.com/theos/sdks/archive/refs/heads/master.tar.gz
           tar -xzf /tmp/sdks.tar.gz -C /tmp
-          mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || echo "WARN: no sdks moved"
-          echo "=== final SDKs ==="
+          mv /tmp/sdks-master/*.sdk $THEOS/sdks/
+          echo "=== SDKs ==="
           ls $THEOS/sdks/
-          echo "=== final toolchain bins ==="
-          ls $THEOS/toolchain/linux/iphone/bin/ | head
 
       - name: Build library
         run: |
           set -eo pipefail
+          exec > >(tee -a build.log) 2>&1
           export THEOS=$HOME/theos
           export PATH=$THEOS/bin:$PATH
           make clean 2>&1 || true
-          make 2>&1 | tee build.log
+          echo "=== Running make ==="
+          make
           echo "=== Build tree ==="
           find .theos -name '*.dylib' 2>/dev/null
 
