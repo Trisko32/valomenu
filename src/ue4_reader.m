@@ -221,10 +221,11 @@ int VMReaderTick(void) {
         if (!actor || actor == myPawn) continue;
 
         uint64_t psptr = vm_read64(actor + VM_OFF_PAWN_PLAYER_STATE);
-        if (!psptr) continue;
+        if (!psptr) continue;  // non-pawn actor (props, etc.)
 
         uint32_t camp = vm_read32(psptr + VM_OFF_ASG_PLAYERSTATE_CAMPID);
-        if (myCamp && camp == myCamp) continue;
+        // (DEBUG: team filter disabled — show all pawns to verify ESP works in deathmatch)
+        (void)myCamp; (void)camp;
 
         uint64_t root = vm_read64(actor + VM_OFF_ACTOR_ROOT_COMPONENT);
         if (!root) continue;
@@ -281,10 +282,9 @@ int VMReaderTick(void) {
     g_entityCount = out;
     g_camera = cam;
     pthread_mutex_unlock(&g_lock);
-    // Positive return codes:
-    //   0 = LOCKED but no local pawn (main menu / lobby loading)
-    //   1 = LOCKED + local pawn exists (in lobby or in-game — safe to auto-open menu)
-    return myPawn ? (1 + out) : 0;
+    // Drop the myPawn requirement (v1.26 PC offset seems to have moved).
+    // Any time we have a valid GEngine chain, return out + 1 so Tweak treats it as in-session.
+    return out + 1;
 }
 
 const VMEntity *VMReaderEntities(int *countOut) {

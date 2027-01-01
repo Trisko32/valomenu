@@ -116,14 +116,12 @@ void VMPresentMenu(void) {
         if (g_menuWindow) {
             g_menuWindow.hidden = NO;
             g_menuWindow.userInteractionEnabled = YES;
-            [g_menuWindow makeKeyAndVisible];
             return;
         }
         UIWindowScene *scene = vm_find_scene();
         if (!scene) return;
         g_menuWindow = [[UIWindow alloc] initWithWindowScene:scene];
         g_menuWindow.frame = CGRectMake(40, 120, 300, 380);
-        // Menu above the ESP overlay (10000) so its UISwitch children receive taps.
         g_menuWindow.windowLevel = (UIWindowLevel)10001;
         g_menuWindow.backgroundColor = UIColor.clearColor;
         g_menuWindow.userInteractionEnabled = YES;
@@ -132,7 +130,7 @@ void VMPresentMenu(void) {
         vc.view.userInteractionEnabled = YES;
         vc.view.multipleTouchEnabled = YES;
         g_menuWindow.rootViewController = vc;
-        [g_menuWindow makeKeyAndVisible];
+        g_menuWindow.hidden = NO;  // NO makeKeyAndVisible — don't steal key window from Valorant
     });
 }
 
