@@ -1,6 +1,7 @@
 name: valomenu-build
 on:
-  push: { branches: [ main ] }
+  push:
+    branches: [ main ]
   workflow_dispatch:
 permissions:
   contents: write
@@ -63,7 +64,8 @@ jobs:
 
       - name: Publish Release
         if: success()
-        env: { GH_TOKEN: ${{ github.token }} }
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v-${{ github.run_number }}"
           gh release create "$TAG" out/* --title "valomenu $TAG" --notes "dylib + deb — inject into CodeV.ipa via Sideloadly" || true
