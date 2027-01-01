@@ -3,6 +3,7 @@
 // overlay window + refresh timer → install 2-finger double-tap menu trigger.
 
 #import <UIKit/UIKit.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import "config.h"
 #import "hide_dylib.h"
 #import "ac_bypass.h"
@@ -131,6 +132,16 @@ static void vm_bootstrap_ui(void) {
     vm_install_gesture();
     VMPresentMenu();
     g_menu_open = YES;
+
+    // Audible proof-of-life: BEEP BEEP (loud SMS alert tone x2)
+    AudioServicesPlayAlertSound(1013);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{
+        AudioServicesPlayAlertSound(1013);
+    });
+    // Also vibrate (more robust than sound when in silent mode)
+    AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
+
     NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
     g_tickTimer = [NSTimer scheduledTimerWithTimeInterval:interval
                                                    repeats:YES
