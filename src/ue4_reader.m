@@ -40,7 +40,6 @@ static void vm_install_sigs(void) {
 
 #define VM_GUARD_BEGIN()  do { g_in_guarded = 1; if (sigsetjmp(g_jmp, 1) == 0) {
 #define VM_GUARD_END()    } g_in_guarded = 0; } while (0)
-#define VM_GUARD_FAIL()   do { g_in_guarded = 0; goto vm_fail; } while (0)
 
 static inline uint64_t vm_read64(uint64_t a) {
     if (!a) return 0;
@@ -277,9 +276,6 @@ int VMReaderTick(void) {
     g_camera = cam;
     pthread_mutex_unlock(&g_lock);
     return out;
-
-vm_fail:
-    return -99;
 }
 
 const VMEntity *VMReaderEntities(int *countOut) {
