@@ -321,6 +321,13 @@ VMCamera VMReaderCamera(void) {
     return c;
 }
 
+static void vm_write_dump(NSString *content) {
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *path = [dirs.firstObject stringByAppendingPathComponent:@"valomenu_dump.txt"];
+    [content writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"[valomenu] dumped to %@", path);
+}
+
 static void vm_dump_struct(NSMutableString *out, const char *label, uint64_t base, size_t bytes) {
     [out appendFormat:@"\n== %s  base=0x%llx  size=0x%zx ==\n", label, base, bytes];
     uint8_t *buf = (uint8_t *)calloc(1, bytes);
@@ -345,13 +352,26 @@ static void vm_dump_struct(NSMutableString *out, const char *label, uint64_t bas
 }
 
 void VMReaderDumpToFile(void) {
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"valomenu v1.26 dump  imageBase=0x%llx  gengineSlot=0x%llx  stats=(act=%d ps=%d rt=%d os=%d)\n",
+        g_imageBase, g_gengine_slot,
+        g_stats.totalActors, g_stats.passedPlayerState, g_stats.passedRoot, g_stats.passedOnScreen];
+
     if (!g_gengine_slot) {
-        NSLog(@"[valomenu] dump skipped — no gengine_slot");
+        // Dump a raw strip of __DATA around the hint to help find GEngine manually.
+        uint64_t scanBase = g_imageBase + VM_GENGINE_HINT;
+        [out appendFormat:@"\n== NO GEngine slot found. Raw __DATA scan around hint (0x%llx ±256KB) ==\n", scanBase];
+        for (int pass = 0; pass < 16; pass++) {
+            uint64_t base = scanBase - 0x20000 + pass * 0x4000;
+            uint64_t vals[4];
+            if (vm_safe_read(base, vals, 32) == 0) {
+                [out appendFormat:@"  +0x%llx : %016llx %016llx %016llx %016llx\n",
+                    base - g_imageBase, vals[0], vals[1], vals[2], vals[3]];
+            }
+        }
+        vm_write_dump(out);
         return;
     }
-    NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"valomenu v1.26 dump  imageBase=0x%llx  gengineSlot=0x%llx\n",
-        g_imageBase, g_gengine_slot];
 
     uint64_t engine = vm_read64(g_gengine_slot);
     [out appendFormat:@"gengine=0x%llx\n", engine];
@@ -370,8 +390,5 @@ void VMReaderDumpToFile(void) {
     [out appendFormat:@"\nlevel (at world+0x%x) = 0x%llx\n", VM_OFF_UWORLD_PERSISTENT_LEVEL, level];
     if (level) vm_dump_struct(out, "ULevel", level, 0x200);
 
-    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSString *path = [dirs.firstObject stringByAppendingPathComponent:@"valomenu_dump.txt"];
-    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    NSLog(@"[valomenu] dumped to %@", path);
+    vm_write_dump(out);
 }

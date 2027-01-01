@@ -157,9 +157,15 @@ static void vm_bootstrap_ui(void) {
         return;
     }
     vm_install_gesture();
-    // Menu stays CLOSED on launch — opens automatically on first successful GEngine lock
-    // (i.e. once you're past the download-data / loading screens). User can also 3-finger-tap.
     g_menu_open = NO;
+
+    // Safety net: always dump after 45 seconds so we get diagnostics
+    // even when GEngine chain isn't confirmed. User can pull this file
+    // via iMazing to let us reverse v1.26 offsets.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(45 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        VMReaderDumpToFile();
+    });
 
     AudioServicesPlayAlertSound(1013);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)),
