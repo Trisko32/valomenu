@@ -20,7 +20,15 @@ static float g_vpW = 1920, g_vpH = 1080;
 static VMEntity g_entities[VM_MAX_PLAYERS];
 static int g_entityCount = 0;
 static VMCamera g_camera = {0};
+static VMReaderStats g_stats = {0};
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+VMReaderStats VMReaderLastStats(void) {
+    pthread_mutex_lock(&g_lock);
+    VMReaderStats s = g_stats;
+    pthread_mutex_unlock(&g_lock);
+    return s;
+}
 
 // Safe memory reads via Mach. Never crashes on bad pointer — returns failure.
 // We DO NOT install signal handlers (would trample CrashSight/FanJi crash hooks
@@ -215,6 +223,7 @@ int VMReaderTick(void) {
 
     VMEntity tmp[VM_MAX_PLAYERS];
     int out = 0;
+    int cntPS = 0, cntRoot = 0, cntOS = 0;
 
     for (uint32_t i = 0; i < actorsCount && out < VM_MAX_PLAYERS; i++) {
         uint64_t actor = vm_read64(actorsData + i * 8);
@@ -222,13 +231,14 @@ int VMReaderTick(void) {
 
         uint64_t psptr = vm_read64(actor + VM_OFF_PAWN_PLAYER_STATE);
         if (!psptr) continue;  // non-pawn actor (props, etc.)
+        cntPS++;
 
         uint32_t camp = vm_read32(psptr + VM_OFF_ASG_PLAYERSTATE_CAMPID);
-        // (DEBUG: team filter disabled — show all pawns to verify ESP works in deathmatch)
-        (void)myCamp; (void)camp;
+        (void)myCamp; (void)camp;  // team filter disabled
 
         uint64_t root = vm_read64(actor + VM_OFF_ACTOR_ROOT_COMPONENT);
         if (!root) continue;
+        cntRoot++;
 
         VMVec3 pos = vm_read_vec3(root + VM_OFF_SCENECOMP_CTW + 0x30);
         if (pos.x == 0 && pos.y == 0 && pos.z == 0) continue;
@@ -267,6 +277,7 @@ int VMReaderTick(void) {
             if (vm_world_to_screen(head, cam, &hx, &hy) &&
                 vm_world_to_screen(feet, cam, &fx, &fy)) {
                 e->onScreen = 1;
+                cntOS++;
                 float w = fabsf(fy - hy) * 0.35f;
                 e->boxTopX = hx - w * 0.5f;
                 e->boxTopY = hy;
@@ -281,6 +292,12 @@ int VMReaderTick(void) {
     memcpy(g_entities, tmp, sizeof(VMEntity) * out);
     g_entityCount = out;
     g_camera = cam;
+    g_stats.totalActors = (int)actorsCount;
+    g_stats.passedPlayerState = cntPS;
+    g_stats.passedRoot = cntRoot;
+    g_stats.passedOnScreen = cntOS;
+    g_stats.imageBase = g_imageBase;
+    g_stats.engineSlot = g_gengine_slot;
     pthread_mutex_unlock(&g_lock);
     // Drop the myPawn requirement (v1.26 PC offset seems to have moved).
     // Any time we have a valid GEngine chain, return out + 1 so Tweak treats it as in-session.

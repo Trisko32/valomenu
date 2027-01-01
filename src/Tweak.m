@@ -110,10 +110,10 @@ static void vm_tick(void) {
             // Rotating spinner glyph proves the tick loop is running live.
             static const char spin[] = "|/-\\";
             char s = spin[g_tickCounter % 4];
+            VMReaderStats st = VMReaderLastStats();
             if (tickResult >= 1) {
-                // In lobby or in-game (player pawn exists)
-                state = [NSString stringWithFormat:@"%c VM IN LOBBY  actors=%d  fov=%.0f  tick=%llu",
-                         s, n, cam.fov, g_tickCounter];
+                state = [NSString stringWithFormat:@"%c act=%d ps=%d rt=%d os=%d  t=%llu",
+                         s, st.totalActors, st.passedPlayerState, st.passedRoot, st.passedOnScreen, g_tickCounter];
                 dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
                 if (!g_ever_locked) {
                     g_ever_locked = YES;

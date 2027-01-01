@@ -34,6 +34,17 @@ BOOL VMReaderInit(void);
 BOOL VMReaderLocate(void);
 int  VMReaderTick(void);
 
+typedef struct {
+    int totalActors;
+    int passedPlayerState;
+    int passedRoot;
+    int passedOnScreen;
+    uint64_t imageBase;
+    uint64_t engineSlot;
+} VMReaderStats;
+
+VMReaderStats VMReaderLastStats(void);
+
 const VMEntity *VMReaderEntities(int *countOut);
 VMCamera VMReaderCamera(void);
 
