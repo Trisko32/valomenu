@@ -214,8 +214,9 @@ static void vm_ctor(void) {
         return;
     }
 
-    VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
-    VMInstallACBypass();
+    // DISABLED (crashes auth flow — probably the TssSDK stub breaks Tencent login):
+    // VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
+    // VMInstallACBypass();
 
     // Immediate proof-of-load marker — if this file exists in Documents/
     // after launching once, the dylib is DEFINITELY being loaded.
