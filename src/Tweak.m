@@ -13,6 +13,8 @@
 static UIWindow *g_overlayWindow = nil;
 static VMESPView *g_esp = nil;
 static NSTimer *g_tickTimer = nil;
+static UILabel *g_statusLabel = nil;
+static UIView *g_statusDot = nil;
 
 extern void VMSetSharedESPView(VMESPView *v);
 
@@ -39,20 +41,21 @@ static void vm_build_overlay(void) {
     g_esp.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:g_esp];
 
-    // PROOF-OF-LIFE badge: always-visible red/green dot in top-left corner.
-    // If you see this, the dylib is loaded and the overlay window is live.
-    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(20, 60, 18, 18)];
-    badge.backgroundColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
-    badge.layer.cornerRadius = 9;
-    badge.layer.borderColor = UIColor.blackColor.CGColor;
-    badge.layer.borderWidth = 2;
-    [vc.view addSubview:badge];
+    // Persistent status bar (top-left) — always visible, updates each tick.
+    g_statusDot = [[UIView alloc] initWithFrame:CGRectMake(20, 60, 14, 14)];
+    g_statusDot.backgroundColor = [UIColor colorWithRed:1.0 green:0.5 blue:0.0 alpha:1.0];
+    g_statusDot.layer.cornerRadius = 7;
+    g_statusDot.layer.borderColor = UIColor.blackColor.CGColor;
+    g_statusDot.layer.borderWidth = 1.5;
+    [vc.view addSubview:g_statusDot];
 
-    UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(44, 56, 180, 24)];
-    tag.text = @"VALOMENU LOADED";
-    tag.textColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
-    tag.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
-    [vc.view addSubview:tag];
+    g_statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(40, 54, 380, 28)];
+    g_statusLabel.text = @"VM: loaded (waiting for game)";
+    g_statusLabel.textColor = UIColor.whiteColor;
+    g_statusLabel.shadowColor = UIColor.blackColor;
+    g_statusLabel.shadowOffset = CGSizeMake(1, 1);
+    g_statusLabel.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightBold];
+    [vc.view addSubview:g_statusLabel];
 
     g_overlayWindow.rootViewController = vc;
     g_overlayWindow.hidden = NO;
@@ -90,12 +93,28 @@ static void vm_install_gesture(void) {
 @end
 
 static void vm_tick(void) {
-    (void)VMReaderTick();
+    int tickResult = VMReaderTick();
     int n = 0;
     const VMEntity *ents = VMReaderEntities(&n);
     VMCamera cam = VMReaderCamera();
     dispatch_async(dispatch_get_main_queue(), ^{
         [g_esp refreshWithEntities:ents count:n camera:cam];
+        if (g_statusLabel) {
+            NSString *state;
+            UIColor *dotColor;
+            if (tickResult >= 0) {
+                state = [NSString stringWithFormat:@"VM: LOCKED  actors=%d  fov=%.0f", n, cam.fov];
+                dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0]; // green
+            } else if (tickResult == -1 || tickResult == -2) {
+                state = @"VM: locating GEngine...";
+                dotColor = [UIColor colorWithRed:1.0 green:0.6 blue:0.0 alpha:1.0]; // orange
+            } else {
+                state = [NSString stringWithFormat:@"VM: in-game wait (err=%d)", tickResult];
+                dotColor = [UIColor colorWithRed:0.95 green:0.20 blue:0.20 alpha:1.0]; // red
+            }
+            g_statusLabel.text = state;
+            g_statusDot.backgroundColor = dotColor;
+        }
     });
 }
 
