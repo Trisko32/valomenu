@@ -217,6 +217,17 @@ static void vm_ctor(void) {
     VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
     VMInstallACBypass();
 
+    // Immediate proof-of-load marker — if this file exists in Documents/
+    // after launching once, the dylib is DEFINITELY being loaded.
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    if (dirs.firstObject) {
+        NSString *marker = [dirs.firstObject stringByAppendingPathComponent:@"valomenu_hello.txt"];
+        NSString *body = [NSString stringWithFormat:@"valomenu loaded @ %@\nbundle=%@\nprocess=%@\n",
+                          [NSDate date], NSBundle.mainBundle.bundleIdentifier,
+                          NSProcessInfo.processInfo.processName];
+        [body writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         vm_try_bootstrap(0);
