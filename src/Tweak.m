@@ -167,15 +167,17 @@ static void vm_try_bootstrap(int attempt) {
 
 __attribute__((constructor))
 static void vm_ctor(void) {
-    // Activate EVERYWHERE for debugging (skip bundle check — easier to know if load fires).
-    // Once confirmed working, re-enable the bundle check.
+    // Sideloadly MANGLES the bundle ID on iOS 27+ (appends team ID suffix).
+    // Match on substring "codev" so we handle both original and mangled forms.
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
-    if (bid && ![bid isEqualToString:VM_TARGET_BUNDLE]) return;
+    if (bid && [bid rangeOfString:@"codev" options:NSCaseInsensitiveSearch].location == NSNotFound
+            && [bid rangeOfString:@"tencent" options:NSCaseInsensitiveSearch].location == NSNotFound) {
+        return;
+    }
 
     VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
     VMInstallACBypass();
 
-    // First try after 1s, then retry if needed.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         vm_try_bootstrap(0);
