@@ -43,7 +43,17 @@ jobs:
           mkdir -p out
           find .theos/obj -name '*.dylib' -exec cp {} out/ \; || true
           find packages -name '*.deb' -exec cp {} out/ \; || true
+          cp build.log out/build.log 2>/dev/null || true
           ls -la out/ || true
+
+      - name: Commit build log back on failure
+        if: failure()
+        run: |
+          { echo "=== build.log (tail 300) ==="; tail -300 build.log 2>/dev/null; } > build-log.txt
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git add build-log.txt
+          git commit -m "ci: build log $(date +%s)" || true
+          git push || true
 
       - uses: actions/upload-artifact@v4
         if: always()
