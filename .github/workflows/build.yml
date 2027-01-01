@@ -78,13 +78,22 @@ jobs:
           echo "=== Build tree ==="
           find .theos -name '*.dylib' 2>/dev/null
 
-      - name: Collect artifacts
+      - name: Collect + fakesign artifacts
         if: always()
         run: |
           mkdir -p out
-          find .theos/obj -name '*.dylib' -exec cp {} out/ \; 2>/dev/null || true
+          find .theos/obj -maxdepth 2 -name '*.dylib' -exec cp {} out/ \; 2>/dev/null || true
+          # Strip any code signature and re-apply ad-hoc ldid signature so Sideloadly can re-sign cleanly
+          for d in out/*.dylib; do
+            [ -f "$d" ] || continue
+            echo "== $d =="
+            file "$d"
+            ldid -S "$d" || true
+            echo "-- post-ldid --"
+            file "$d"
+          done
           cp build.log out/build.log 2>/dev/null || true
-          ls -la out/ || true
+          ls -la out/
 
       - name: Commit build log (always)
         if: always()
