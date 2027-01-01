@@ -281,7 +281,10 @@ int VMReaderTick(void) {
     g_entityCount = out;
     g_camera = cam;
     pthread_mutex_unlock(&g_lock);
-    return out;
+    // Positive return codes:
+    //   0 = LOCKED but no local pawn (main menu / lobby loading)
+    //   1 = LOCKED + local pawn exists (in lobby or in-game — safe to auto-open menu)
+    return myPawn ? (1 + out) : 0;
 }
 
 const VMEntity *VMReaderEntities(int *countOut) {

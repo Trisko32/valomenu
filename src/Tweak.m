@@ -110,17 +110,23 @@ static void vm_tick(void) {
             // Rotating spinner glyph proves the tick loop is running live.
             static const char spin[] = "|/-\\";
             char s = spin[g_tickCounter % 4];
-            if (tickResult >= 0) {
-                state = [NSString stringWithFormat:@"%c VM LOCKED  actors=%d  fov=%.0f  tick=%llu",
+            if (tickResult >= 1) {
+                // In lobby or in-game (player pawn exists)
+                state = [NSString stringWithFormat:@"%c VM IN LOBBY  actors=%d  fov=%.0f  tick=%llu",
                          s, n, cam.fov, g_tickCounter];
                 dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
                 if (!g_ever_locked) {
                     g_ever_locked = YES;
-                    // Auto-open menu on first lock (you're past data download / in lobby).
+                    // Menu auto-opens when you actually enter a lobby / game.
                     VMPresentMenu();
                     g_menu_open = YES;
                     AudioServicesPlayAlertSound(1013);
                 }
+            } else if (tickResult == 0) {
+                // GEngine found but no pawn yet = main menu or loading
+                state = [NSString stringWithFormat:@"%c VM GEngine OK (waiting lobby)  tick=%llu",
+                         s, g_tickCounter];
+                dotColor = [UIColor colorWithRed:0.30 green:0.70 blue:1.0 alpha:1.0]; // blue
             } else if (tickResult == -1 || tickResult == -2) {
                 state = [NSString stringWithFormat:@"%c VM scanning GEngine...  tick=%llu",
                          s, g_tickCounter];
