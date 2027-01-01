@@ -6,7 +6,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <mach/vm_map.h>
 #include <pthread.h>
 #include <math.h>
 #include <string.h>
@@ -27,12 +27,12 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 // and destabilize the process).
 static inline int vm_safe_read(uint64_t addr, void *dst, size_t len) {
     if (!addr) return -1;
-    mach_vm_size_t out = 0;
-    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
-                                               (mach_vm_address_t)addr,
-                                               (mach_vm_size_t)len,
-                                               (mach_vm_address_t)(uintptr_t)dst,
-                                               &out);
+    vm_size_t out = 0;
+    kern_return_t kr = vm_read_overwrite(mach_task_self(),
+                                          (vm_address_t)addr,
+                                          (vm_size_t)len,
+                                          (vm_address_t)(uintptr_t)dst,
+                                          &out);
     return (kr == KERN_SUCCESS && out == len) ? 0 : -1;
 }
 
