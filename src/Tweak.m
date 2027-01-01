@@ -47,26 +47,29 @@ static void vm_build_overlay(void) {
     VMReaderSetViewport(b.size.width, b.size.height);
 }
 
+static BOOL g_menu_open = NO;
+
 static void vm_install_gesture(void) {
     UIWindowScene *sc = vm_scene();
     if (!sc) return;
-    UIWindow *key = sc.windows.firstObject;
-    if (!key) return;
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:[UIApplication class]
-                                                                           action:@selector(_vmMenuToggle)];
-    tap.numberOfTapsRequired = 2;
-    tap.numberOfTouchesRequired = 2;
-    tap.cancelsTouchesInView = NO;
-    tap.delaysTouchesBegan = NO;
-    tap.delaysTouchesEnded = NO;
-    [key addGestureRecognizer:tap];
+    // Attach gesture to EVERY window (firstObject isn't reliable mid-game).
+    for (UIWindow *w in sc.windows) {
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+            initWithTarget:[UIApplication class]
+                    action:@selector(_vmMenuToggle)];
+        tap.numberOfTapsRequired = 1;
+        tap.numberOfTouchesRequired = 3;   // 3-finger single tap = toggle
+        tap.cancelsTouchesInView = NO;
+        tap.delaysTouchesBegan = NO;
+        tap.delaysTouchesEnded = NO;
+        [w addGestureRecognizer:tap];
+    }
 }
 
 @implementation UIApplication (VMMenu)
 + (void)_vmMenuToggle {
-    static BOOL open = NO;
-    if (open) { VMDismissMenu(); open = NO; }
-    else { VMPresentMenu(); open = YES; }
+    if (g_menu_open) { VMDismissMenu(); g_menu_open = NO; }
+    else { VMPresentMenu(); g_menu_open = YES; }
 }
 @end
 
@@ -84,6 +87,9 @@ static void vm_bootstrap_ui(void) {
     if (!VMReaderInit()) return;
     vm_build_overlay();
     vm_install_gesture();
+    // Auto-open menu on launch. Floating menu is draggable, 3-finger tap hides/shows.
+    VMPresentMenu();
+    g_menu_open = YES;
     NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
     g_tickTimer = [NSTimer scheduledTimerWithTimeInterval:interval
                                                    repeats:YES
