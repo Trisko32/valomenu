@@ -38,13 +38,21 @@ jobs:
           ls -la /tmp/iOSToolchain.tar.xz
           echo "=== Extracting ==="
           tar -xJf /tmp/iOSToolchain.tar.xz -C $THEOS/toolchain
-          echo "=== After extraction ==="
-          ls -la $THEOS/toolchain/
-          EXTRACTED=$(ls -d $THEOS/toolchain/*/ 2>/dev/null | grep -i toolchain | head -1)
-          echo "EXTRACTED=$EXTRACTED"
-          mkdir -p $THEOS/toolchain/linux
-          if [ -n "$EXTRACTED" ]; then
-            mv "$EXTRACTED" $THEOS/toolchain/linux/iphone
+          echo "=== Toolchain tree (2 levels) ==="
+          find $THEOS/toolchain -maxdepth 3 -type d | sort
+
+          # The L1ghtmann tarball already contains the expected "linux/iphone/" layout,
+          # OR it may contain a top-level "iOSToolchain/" folder we need to rename.
+          if [ ! -x "$THEOS/toolchain/linux/iphone/bin/clang" ]; then
+            CAND=$(find $THEOS/toolchain -maxdepth 4 -type f -name clang 2>/dev/null | head -1)
+            echo "Fallback clang search: $CAND"
+            if [ -n "$CAND" ]; then
+              BINDIR=$(dirname "$CAND")
+              TC_ROOT=$(dirname "$BINDIR")
+              rm -rf $THEOS/toolchain/linux/iphone
+              mkdir -p $THEOS/toolchain/linux
+              mv "$TC_ROOT" $THEOS/toolchain/linux/iphone
+            fi
           fi
           echo "=== Final layout ==="
           ls -la $THEOS/toolchain/linux/iphone/bin/ | head -20
