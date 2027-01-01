@@ -195,6 +195,14 @@ def main():
         print(f"[3/4] Patching {app_binary.name} Mach-O")
         patch_mach_o(app_binary, f"@executable_path/Frameworks/{dylib_src.name}")
 
+        # Strip stale code signatures + old provision profile so Sideloadly
+        # regenerates them cleanly (fixes 0xe8008017 ApplicationVerificationFailed).
+        for cs_dir in app_dir.rglob("_CodeSignature"):
+            shutil.rmtree(cs_dir, ignore_errors=True)
+        for prov in app_dir.rglob("embedded.mobileprovision"):
+            prov.unlink(missing_ok=True)
+        print(f"      Stripped _CodeSignature + embedded.mobileprovision")
+
         # Re-zip
         print(f"[4/4] Zipping to {out_ipa}")
         if out_ipa.exists():

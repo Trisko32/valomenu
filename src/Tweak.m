@@ -229,8 +229,18 @@ static void vm_ctor(void) {
         [body writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
+    // Wait 60 seconds before installing UI — lets the WeChat/QQ login flow
+    // complete without our overlay interfering with scene transitions.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         vm_try_bootstrap(0);
+    });
+    // Dump fires independently at 90s, regardless of UI state
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        VMReaderInit();
+        VMReaderLocate();
+        VMReaderTick();
+        VMReaderDumpToFile();
     });
 }
