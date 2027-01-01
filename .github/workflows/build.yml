@@ -14,18 +14,33 @@ jobs:
 
       - name: Install theos + iOS SDK
         run: |
-          set -eo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git ldid clang
+          set -x
+          sudo apt-get update -y
+          # Install core tools; ldid separately since availability varies.
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git clang
+          # Install ldid — try apt first, fall back to prebuilt binary.
+          sudo apt-get install -y ldid || {
+            echo "ldid not in apt, fetching prebuilt..."
+            curl -fsSL -o /tmp/ldid "https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64"
+            chmod +x /tmp/ldid
+            sudo mv /tmp/ldid /usr/local/bin/ldid
+          }
+          which ldid && ldid --help 2>&1 | head -3 || true
+
           export THEOS=$HOME/theos
           echo "THEOS=$THEOS" >> $GITHUB_ENV
           echo "$THEOS/bin" >> $GITHUB_PATH
           git clone --recursive https://github.com/theos/theos.git $THEOS
+          echo "=== theos clone done ==="
+          ls $THEOS
+
           curl -fsSL -o /tmp/sdks.tar.gz https://github.com/theos/sdks/archive/refs/heads/master.tar.gz
           tar -xzf /tmp/sdks.tar.gz -C /tmp
-          mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || true
-          echo "=== SDKs installed ==="
-          ls $THEOS/sdks/ | grep -i iphoneos
+          echo "=== extracted sdks ==="
+          ls /tmp/sdks-master/ | head
+          mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || echo "WARN: no sdks moved"
+          echo "=== final SDKs ==="
+          ls $THEOS/sdks/
 
       - name: Build library
         run: |
@@ -45,10 +60,15 @@ jobs:
           cp build.log out/build.log 2>/dev/null || true
           ls -la out/ || true
 
-      - name: Commit build log on failure
-        if: failure()
+      - name: Commit build log (always)
+        if: always()
         run: |
-          { echo "=== build.log (tail 300) ==="; tail -300 build.log 2>/dev/null; } > build-log.txt
+          {
+            echo "=== Workflow status: status=${{ job.status }} ==="
+            echo "=== build.log (tail 400) ==="
+            tail -400 build.log 2>/dev/null
+            echo "=== end ==="
+          } > build-log.txt
           git config user.name ci
           git config user.email ci@users.noreply.github.com
           git add build-log.txt
