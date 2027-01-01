@@ -45,6 +45,11 @@ typedef struct {
 
 VMReaderStats VMReaderLastStats(void);
 
+// Writes a diagnostic memory dump of UEngine / UWorld / first actors to
+// <app>/Documents/valomenu_dump.txt so we can extract the file via iMazing
+// and reverse the real v1.26 offsets.
+void VMReaderDumpToFile(void);
+
 const VMEntity *VMReaderEntities(int *countOut);
 VMCamera VMReaderCamera(void);
 

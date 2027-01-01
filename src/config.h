@@ -4,9 +4,11 @@
 #define VM_TARGET_BUNDLE          @"com.tencent.tmgp.codev"
 #define VM_TARGET_BINARY          "CodeV"
 
-#define VM_GENGINE_HINT           0x0A1549F8ULL
-#define VM_GOBJECTS_HINT          0x0A0B2488ULL
-#define VM_GNAMES_HINT            0x09EB4C10ULL
+// v1.26 __DATA writable section: 0x109872848 - 0x10a15c000 (image base 0x100000000)
+// Hint = middle of that region. Scan uses ±delta around this.
+#define VM_GENGINE_HINT           0x09c00000ULL
+#define VM_GOBJECTS_HINT          0x09b00000ULL
+#define VM_GNAMES_HINT            0x09a00000ULL
 
 #define VM_OFF_UENGINE_GAMEVIEWPORT         0x07D8
 #define VM_OFF_GAMEVIEWPORT_WORLD           0x70

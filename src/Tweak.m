@@ -117,10 +117,14 @@ static void vm_tick(void) {
                 dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
                 if (!g_ever_locked) {
                     g_ever_locked = YES;
-                    // Menu auto-opens when you actually enter a lobby / game.
                     VMPresentMenu();
                     g_menu_open = YES;
                     AudioServicesPlayAlertSound(1013);
+                    // One-shot: dump the UEngine/UWorld memory layout to
+                    // Documents/valomenu_dump.txt so we can reverse v1.26 offsets.
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+                        VMReaderDumpToFile();
+                    });
                 }
             } else if (tickResult == 0) {
                 // GEngine found but no pawn yet = main menu or loading

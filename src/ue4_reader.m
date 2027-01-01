@@ -320,3 +320,58 @@ VMCamera VMReaderCamera(void) {
     pthread_mutex_unlock(&g_lock);
     return c;
 }
+
+static void vm_dump_struct(NSMutableString *out, const char *label, uint64_t base, size_t bytes) {
+    [out appendFormat:@"\n== %s  base=0x%llx  size=0x%zx ==\n", label, base, bytes];
+    uint8_t *buf = (uint8_t *)calloc(1, bytes);
+    if (!buf) return;
+    int ok = vm_safe_read(base, buf, bytes) == 0;
+    [out appendFormat:@"read_ok=%d\n", ok];
+    for (size_t off = 0; off < bytes; off += 16) {
+        [out appendFormat:@"  +0x%04zx:", off];
+        for (int i = 0; i < 16 && off + i < bytes; i++) {
+            [out appendFormat:@" %02x", buf[off + i]];
+        }
+        // Also print as 2 uint64 (candidate pointers)
+        if (off + 16 <= bytes) {
+            uint64_t a, b;
+            memcpy(&a, buf + off, 8);
+            memcpy(&b, buf + off + 8, 8);
+            [out appendFormat:@"   p0=0x%016llx p1=0x%016llx", a, b];
+        }
+        [out appendString:@"\n"];
+    }
+    free(buf);
+}
+
+void VMReaderDumpToFile(void) {
+    if (!g_gengine_slot) {
+        NSLog(@"[valomenu] dump skipped — no gengine_slot");
+        return;
+    }
+    NSMutableString *out = [NSMutableString string];
+    [out appendFormat:@"valomenu v1.26 dump  imageBase=0x%llx  gengineSlot=0x%llx\n",
+        g_imageBase, g_gengine_slot];
+
+    uint64_t engine = vm_read64(g_gengine_slot);
+    [out appendFormat:@"gengine=0x%llx\n", engine];
+    if (engine) vm_dump_struct(out, "UEngine", engine, 0x2800);
+
+    // Try to walk with CURRENT offsets to see what we hit
+    uint64_t viewport = vm_read64(engine + VM_OFF_UENGINE_GAMEVIEWPORT);
+    [out appendFormat:@"\nviewport (at engine+0x%x) = 0x%llx\n", VM_OFF_UENGINE_GAMEVIEWPORT, viewport];
+    if (viewport) vm_dump_struct(out, "UGameViewport", viewport, 0x400);
+
+    uint64_t world = viewport ? vm_read64(viewport + VM_OFF_GAMEVIEWPORT_WORLD) : 0;
+    [out appendFormat:@"\nworld (at viewport+0x%x) = 0x%llx\n", VM_OFF_GAMEVIEWPORT_WORLD, world];
+    if (world) vm_dump_struct(out, "UWorld", world, 0x600);
+
+    uint64_t level = world ? vm_read64(world + VM_OFF_UWORLD_PERSISTENT_LEVEL) : 0;
+    [out appendFormat:@"\nlevel (at world+0x%x) = 0x%llx\n", VM_OFF_UWORLD_PERSISTENT_LEVEL, level];
+    if (level) vm_dump_struct(out, "ULevel", level, 0x200);
+
+    NSArray *dirs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *path = [dirs.firstObject stringByAppendingPathComponent:@"valomenu_dump.txt"];
+    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSLog(@"[valomenu] dumped to %@", path);
+}
