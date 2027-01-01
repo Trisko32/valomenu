@@ -1,9 +1,0 @@
-Package: com.byte.valomenu
-Name: valomenu
-Version: 0.1.0
-Architecture: iphoneos-arm
-Description: In-process ESP + mod menu for com.tencent.tmgp.codev
-Maintainer: byte
-Author: byte
-Section: Tweaks
-Depends: mobilesubstrate

@@ -25,33 +25,32 @@ jobs:
           tar -xzf /tmp/sdks.tar.gz -C /tmp
           mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || true
           echo "=== SDKs installed ==="
-          ls -la $THEOS/sdks/ | grep -i iphoneos
+          ls $THEOS/sdks/ | grep -i iphoneos
 
-      - name: Build
+      - name: Build library
         run: |
           set -eo pipefail
           export THEOS=$HOME/theos
           export PATH=$THEOS/bin:$PATH
           make clean 2>&1 || true
-          make 2>&1 | tee build.log | tail -120
-          echo "=== Tree after build ==="
-          find .theos -name '*.dylib' 2>/dev/null | head -5
-          find packages -type f 2>/dev/null | head -5
+          make 2>&1 | tee build.log
+          echo "=== Build tree ==="
+          find .theos -name '*.dylib' 2>/dev/null
 
       - name: Collect artifacts
         if: always()
         run: |
           mkdir -p out
-          find .theos/obj -name '*.dylib' -exec cp {} out/ \; || true
-          find packages -name '*.deb' -exec cp {} out/ \; || true
+          find .theos/obj -name '*.dylib' -exec cp {} out/ \; 2>/dev/null || true
           cp build.log out/build.log 2>/dev/null || true
           ls -la out/ || true
 
-      - name: Commit build log back on failure
+      - name: Commit build log on failure
         if: failure()
         run: |
           { echo "=== build.log (tail 300) ==="; tail -300 build.log 2>/dev/null; } > build-log.txt
-          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git config user.name ci
+          git config user.email ci@users.noreply.github.com
           git add build-log.txt
           git commit -m "ci: build log $(date +%s)" || true
           git push || true
@@ -59,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: valomenu-artifacts
+          name: valomenu-dylib
           path: out/
 
       - name: Publish Release
@@ -68,4 +67,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v-${{ github.run_number }}"
-          gh release create "$TAG" out/* --title "valomenu $TAG" --notes "dylib + deb — inject into CodeV.ipa via Sideloadly" || true
+          gh release create "$TAG" out/* --title "valomenu $TAG" --notes "valomenu.dylib - inject into CodeV.ipa via Sideloadly" || true

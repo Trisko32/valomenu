@@ -80,35 +80,32 @@ static void vm_tick(void) {
     });
 }
 
-static void vm_bootstrap(void) {
-    VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
-    VMInstallACBypass();
-
+static void vm_bootstrap_ui(void) {
     if (!VMReaderInit()) return;
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        vm_build_overlay();
-        vm_install_gesture();
-        NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
-        g_tickTimer = [NSTimer scheduledTimerWithTimeInterval:interval
-                                                       repeats:YES
-                                                         block:^(__unused NSTimer *t){
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                vm_tick();
-            });
-        }];
-    });
+    vm_build_overlay();
+    vm_install_gesture();
+    NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
+    g_tickTimer = [NSTimer scheduledTimerWithTimeInterval:interval
+                                                   repeats:YES
+                                                     block:^(__unused NSTimer *t){
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            vm_tick();
+        });
+    }];
 }
 
 __attribute__((constructor))
 static void vm_ctor(void) {
-    // Check bundle id — only activate inside Valorant process.
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
     if (![bid isEqualToString:VM_TARGET_BUNDLE]) return;
 
-    // Defer to next runloop tick so UIApplication is live.
+    // Install evasion IMMEDIATELY (before any other framework can scan us).
+    VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
+    VMInstallACBypass();
+
+    // Defer UI bootstrap — UIApplication isn't live until main() starts.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        vm_bootstrap();
+        vm_bootstrap_ui();
     });
 }
