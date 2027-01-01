@@ -1,0 +1,300 @@
+// In-process UE4 reader for Valorant Mobile CN (CodeV).
+// No cross-process memory calls — we're inside the target, we deref directly.
+// Signal-handler guarded reads avoid crashing the game on stale pointers.
+
+#import <Foundation/Foundation.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <signal.h>
+#include <setjmp.h>
+#include <pthread.h>
+#include <math.h>
+#include <string.h>
+#include "config.h"
+#include "ue4_reader.h"
+
+static uint64_t g_imageBase = 0;
+static uint64_t g_gengine_slot = 0;
+static float g_vpW = 1920, g_vpH = 1080;
+
+static VMEntity g_entities[VM_MAX_PLAYERS];
+static int g_entityCount = 0;
+static VMCamera g_camera = {0};
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static __thread sigjmp_buf g_jmp;
+static __thread int g_in_guarded = 0;
+
+static void vm_sigbus_handler(int sig) {
+    if (g_in_guarded) siglongjmp(g_jmp, 1);
+    else signal(sig, SIG_DFL), raise(sig);
+}
+
+static void vm_install_sigs(void) {
+    static int installed = 0;
+    if (installed) return;
+    signal(SIGBUS, vm_sigbus_handler);
+    signal(SIGSEGV, vm_sigbus_handler);
+    installed = 1;
+}
+
+#define VM_GUARD_BEGIN()  do { g_in_guarded = 1; if (sigsetjmp(g_jmp, 1) == 0) {
+#define VM_GUARD_END()    } g_in_guarded = 0; } while (0)
+#define VM_GUARD_FAIL()   do { g_in_guarded = 0; goto vm_fail; } while (0)
+
+static inline uint64_t vm_read64(uint64_t a) {
+    if (!a) return 0;
+    uint64_t v = 0;
+    VM_GUARD_BEGIN();
+        v = *(volatile uint64_t *)a;
+    VM_GUARD_END();
+    return v;
+}
+
+static inline uint32_t vm_read32(uint64_t a) {
+    if (!a) return 0;
+    uint32_t v = 0;
+    VM_GUARD_BEGIN();
+        v = *(volatile uint32_t *)a;
+    VM_GUARD_END();
+    return v;
+}
+
+static inline float vm_readf(uint64_t a) {
+    uint32_t u = vm_read32(a);
+    float f; memcpy(&f, &u, 4); return f;
+}
+
+static inline void vm_read_bytes(uint64_t a, void *dst, size_t n) {
+    if (!a) { memset(dst, 0, n); return; }
+    VM_GUARD_BEGIN();
+        memcpy(dst, (const void *)a, n);
+    VM_GUARD_END();
+}
+
+static inline VMVec3 vm_read_vec3(uint64_t a) {
+    VMVec3 v = {0};
+    if (!a) return v;
+    VM_GUARD_BEGIN();
+        v.x = ((volatile float *)a)[0];
+        v.y = ((volatile float *)a)[1];
+        v.z = ((volatile float *)a)[2];
+    VM_GUARD_END();
+    return v;
+}
+
+static inline VMRot vm_read_rot(uint64_t a) {
+    VMRot r = {0};
+    if (!a) return r;
+    VM_GUARD_BEGIN();
+        r.pitch = ((volatile float *)a)[0];
+        r.yaw   = ((volatile float *)a)[1];
+        r.roll  = ((volatile float *)a)[2];
+    VM_GUARD_END();
+    return r;
+}
+
+static uint64_t vm_find_image_base(void) {
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name) continue;
+        const char *slash = strrchr(name, '/');
+        const char *leaf = slash ? slash + 1 : name;
+        if (strcmp(leaf, VM_TARGET_BINARY) == 0) {
+            return (uint64_t)_dyld_get_image_header(i);
+        }
+    }
+    return 0;
+}
+
+BOOL VMReaderInit(void) {
+    vm_install_sigs();
+    g_imageBase = vm_find_image_base();
+    return g_imageBase != 0;
+}
+
+BOOL VMReaderLocate(void) {
+    if (!g_imageBase) g_imageBase = vm_find_image_base();
+    if (!g_imageBase) return NO;
+    uint64_t slot = g_imageBase + VM_GENGINE_HINT;
+    uint64_t engine = vm_read64(slot);
+    if (engine > 0x100000000ULL && engine < 0x7fffffffffffULL) {
+        g_gengine_slot = slot;
+        return YES;
+    }
+    return NO;
+}
+
+void VMReaderSetViewport(float w, float h) {
+    g_vpW = w > 0 ? w : 1;
+    g_vpH = h > 0 ? h : 1;
+}
+
+static inline void vm_name_from_fname(uint64_t fname_ptr, char *out, size_t cap) {
+    out[0] = 0;
+    (void)fname_ptr; (void)cap;
+}
+
+static BOOL vm_world_to_screen(VMVec3 world, VMCamera cam, float *sx, float *sy) {
+    float cp = cosf(cam.rotation.pitch * (float)M_PI / 180.0f);
+    float sp = sinf(cam.rotation.pitch * (float)M_PI / 180.0f);
+    float cy = cosf(cam.rotation.yaw   * (float)M_PI / 180.0f);
+    float sy_ = sinf(cam.rotation.yaw   * (float)M_PI / 180.0f);
+    float cr = cosf(cam.rotation.roll  * (float)M_PI / 180.0f);
+    float sr = sinf(cam.rotation.roll  * (float)M_PI / 180.0f);
+
+    float fwd[3]   = {  cp * cy,          cp * sy_,          sp };
+    float right[3] = { -sr*sp*cy - cr*sy_, -sr*sp*sy_ + cr*cy, sr*cp };
+    float up[3]    = { -cr*sp*cy + sr*sy_, -cr*sp*sy_ - sr*cy, cr*cp };
+
+    float d[3] = {
+        world.x - cam.location.x,
+        world.y - cam.location.y,
+        world.z - cam.location.z
+    };
+
+    float vx = d[0]*fwd[0]   + d[1]*fwd[1]   + d[2]*fwd[2];
+    float vy = d[0]*right[0] + d[1]*right[1] + d[2]*right[2];
+    float vz = d[0]*up[0]    + d[1]*up[1]    + d[2]*up[2];
+
+    if (vx < 1.0f) return NO;
+
+    float fovScale = tanf((cam.fov * 0.5f) * (float)M_PI / 180.0f);
+    float cx = g_vpW * 0.5f;
+    float cy2 = g_vpH * 0.5f;
+    *sx = cx + vy / (vx * fovScale) * cx;
+    *sy = cy2 - vz / (vx * fovScale) * cx;
+    return YES;
+}
+
+int VMReaderTick(void) {
+    if (!g_gengine_slot && !VMReaderLocate()) return -1;
+
+    uint64_t engine = vm_read64(g_gengine_slot);
+    if (!engine) return -2;
+
+    uint64_t viewport = vm_read64(engine + VM_OFF_UENGINE_GAMEVIEWPORT);
+    if (!viewport) return -3;
+
+    uint64_t world = vm_read64(viewport + VM_OFF_GAMEVIEWPORT_WORLD);
+    if (!world) return -4;
+
+    uint64_t gameInstance = vm_read64(world + VM_OFF_UWORLD_OWNING_GAME_INSTANCE);
+    uint64_t localPlayers = gameInstance ? vm_read64(gameInstance + VM_OFF_GAMEINSTANCE_LOCAL_PLAYERS) : 0;
+    uint64_t localPlayer  = localPlayers ? vm_read64(localPlayers) : 0;
+    uint64_t pc           = localPlayer ? vm_read64(localPlayer + VM_OFF_LOCALPLAYER_PLAYERCONTROLLER) : 0;
+    uint64_t camMgr       = pc ? vm_read64(pc + VM_OFF_PC_PLAYER_CAMERA_MANAGER) : 0;
+    uint64_t myPawn       = pc ? vm_read64(pc + VM_OFF_PC_ACKNOWLEDGED_PAWN) : 0;
+    uint64_t myPlayerState = myPawn ? vm_read64(myPawn + VM_OFF_PAWN_PLAYER_STATE) : 0;
+    uint32_t myCamp = 0;
+    if (myPlayerState) myCamp = vm_read32(myPlayerState + VM_OFF_ASG_PLAYERSTATE_CAMPID);
+
+    VMCamera cam = {0};
+    if (camMgr) {
+        uint64_t cache = camMgr + VM_OFF_CAMMGR_CAMERA_CACHE_PRIVATE;
+        uint64_t pov = cache + 0x10;
+        cam.location = vm_read_vec3(pov + VM_OFF_POV_LOCATION);
+        cam.rotation = vm_read_rot(pov + VM_OFF_POV_ROTATION);
+        cam.fov = vm_readf(pov + VM_OFF_POV_FOV);
+        if (cam.fov < 30.0f || cam.fov > 140.0f) cam.fov = 90.0f;
+        cam.valid = 1;
+    }
+
+    uint64_t persistentLevel = vm_read64(world + VM_OFF_UWORLD_PERSISTENT_LEVEL);
+    if (!persistentLevel) return -5;
+    uint64_t actorsArr = persistentLevel + VM_OFF_LEVEL_ACTORS;
+    uint64_t actorsData = vm_read64(actorsArr);
+    uint32_t actorsCount = vm_read32(actorsArr + 8);
+    if (actorsCount > VM_MAX_ACTORS) actorsCount = VM_MAX_ACTORS;
+
+    VMEntity tmp[VM_MAX_PLAYERS];
+    int out = 0;
+
+    for (uint32_t i = 0; i < actorsCount && out < VM_MAX_PLAYERS; i++) {
+        uint64_t actor = vm_read64(actorsData + i * 8);
+        if (!actor || actor == myPawn) continue;
+
+        uint64_t psptr = vm_read64(actor + VM_OFF_PAWN_PLAYER_STATE);
+        if (!psptr) continue;
+
+        uint32_t camp = vm_read32(psptr + VM_OFF_ASG_PLAYERSTATE_CAMPID);
+        if (myCamp && camp == myCamp) continue;
+
+        uint64_t root = vm_read64(actor + VM_OFF_ACTOR_ROOT_COMPONENT);
+        if (!root) continue;
+
+        VMVec3 pos = vm_read_vec3(root + VM_OFF_SCENECOMP_CTW + 0x30);
+        if (pos.x == 0 && pos.y == 0 && pos.z == 0) continue;
+
+        uint64_t asc = vm_read64(actor + VM_OFF_ASG_ASC);
+        float hp = 100, hpmax = 100;
+        if (asc) {
+            uint64_t basic = vm_read64(asc + VM_OFF_ASC_ATTR_BASIC);
+            if (basic) {
+                hp    = vm_readf(basic + VM_OFF_BASIC_HEALTH);
+                hpmax = vm_readf(basic + VM_OFF_BASIC_HEALTH_MAX);
+                if (hpmax <= 0) hpmax = 100;
+                if (hp > hpmax) hp = hpmax;
+                if (hp < 0) hp = 0;
+            }
+        }
+
+        VMEntity *e = &tmp[out];
+        memset(e, 0, sizeof(*e));
+        e->valid = 1;
+        e->team = (int)camp;
+        e->world = pos;
+        e->health = hp;
+        e->maxHealth = hpmax;
+
+        float dx = pos.x - cam.location.x;
+        float dy = pos.y - cam.location.y;
+        float dz = pos.z - cam.location.z;
+        e->distance = sqrtf(dx*dx + dy*dy + dz*dz) / 100.0f;
+
+        if (cam.valid) {
+            float hx, hy;
+            VMVec3 head = pos; head.z += 180.0f;
+            VMVec3 feet = pos; feet.z -= 10.0f;
+            float fx, fy;
+            if (vm_world_to_screen(head, cam, &hx, &hy) &&
+                vm_world_to_screen(feet, cam, &fx, &fy)) {
+                e->onScreen = 1;
+                float w = fabsf(fy - hy) * 0.35f;
+                e->boxTopX = hx - w * 0.5f;
+                e->boxTopY = hy;
+                e->boxBottomX = fx + w * 0.5f;
+                e->boxBottomY = fy;
+            }
+        }
+        out++;
+    }
+
+    pthread_mutex_lock(&g_lock);
+    memcpy(g_entities, tmp, sizeof(VMEntity) * out);
+    g_entityCount = out;
+    g_camera = cam;
+    pthread_mutex_unlock(&g_lock);
+    return out;
+
+vm_fail:
+    return -99;
+}
+
+const VMEntity *VMReaderEntities(int *countOut) {
+    pthread_mutex_lock(&g_lock);
+    static VMEntity snap[VM_MAX_PLAYERS];
+    int n = g_entityCount;
+    memcpy(snap, g_entities, sizeof(VMEntity) * n);
+    pthread_mutex_unlock(&g_lock);
+    if (countOut) *countOut = n;
+    return snap;
+}
+
+VMCamera VMReaderCamera(void) {
+    pthread_mutex_lock(&g_lock);
+    VMCamera c = g_camera;
+    pthread_mutex_unlock(&g_lock);
+    return c;
+}

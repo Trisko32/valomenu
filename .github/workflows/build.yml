@@ -1,0 +1,58 @@
+name: valomenu-build
+on:
+  push: { branches: [ main ] }
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install theos
+        run: |
+          set -eo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential fakeroot rsync curl perl zip unzip git ldid
+          export THEOS=$HOME/theos
+          echo "THEOS=$THEOS" >> $GITHUB_ENV
+          git clone --recursive https://github.com/theos/theos.git $THEOS
+          # iOS SDK (up to 17.x — sufficient for UIKit/CoreGraphics dylib)
+          cd $THEOS/sdks
+          curl -fsSL -o s.zip https://github.com/theos/sdks/archive/master.zip
+          unzip -q s.zip
+          mv sdks-master/iPhoneOS17.5.sdk . 2>/dev/null || mv sdks-master/iPhoneOS17.*.sdk . 2>/dev/null || true
+          mv sdks-master/iPhoneOS16.*.sdk . 2>/dev/null || true
+          rm -rf sdks-master s.zip
+          ls -la
+
+      - name: Build
+        run: |
+          set -eo pipefail
+          export THEOS=$HOME/theos
+          export PATH=$THEOS/bin:$PATH
+          make clean
+          make package FINALPACKAGE=1 2>&1 | tee build.log | tail -120
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          mkdir -p out
+          find .theos/obj -name '*.dylib' -exec cp {} out/ \; || true
+          find packages -name '*.deb' -exec cp {} out/ \; || true
+          ls -la out/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: valomenu-artifacts
+          path: out/
+
+      - name: Publish Release
+        if: success()
+        env: { GH_TOKEN: ${{ github.token }} }
+        run: |
+          TAG="v-${{ github.run_number }}"
+          gh release create "$TAG" out/* --title "valomenu $TAG" --notes "dylib + deb — inject into CodeV.ipa via Sideloadly" || true
