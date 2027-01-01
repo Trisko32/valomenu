@@ -116,7 +116,7 @@ static void vm_tick(void) {
                 dotColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
                 if (!g_ever_locked) {
                     g_ever_locked = YES;
-                    // Auto-open menu the first time we actually lock onto the game.
+                    // Auto-open menu on first lock (you're past data download / in lobby).
                     VMPresentMenu();
                     g_menu_open = YES;
                     AudioServicesPlayAlertSound(1013);
