@@ -83,14 +83,16 @@ jobs:
         run: |
           mkdir -p out
           find .theos/obj -maxdepth 2 -name '*.dylib' -exec cp {} out/ \; 2>/dev/null || true
-          # Strip any code signature and re-apply ad-hoc ldid signature so Sideloadly can re-sign cleanly
           for d in out/*.dylib; do
             [ -f "$d" ] || continue
             echo "== $d =="
             file "$d"
             ldid -S "$d" || true
-            echo "-- post-ldid --"
-            file "$d"
+            echo "-- install_name + deps (via llvm-otool if available) --"
+            export PATH=$THEOS/toolchain/linux/iphone/bin:$PATH
+            (llvm-otool -L "$d" 2>&1 || otool -L "$d" 2>&1) | head -20
+            echo "-- symbol sample --"
+            (llvm-nm -gU "$d" 2>&1 || nm -gU "$d" 2>&1) | head -15
           done
           cp build.log out/build.log 2>/dev/null || true
           ls -la out/
