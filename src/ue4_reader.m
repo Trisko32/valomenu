@@ -107,36 +107,76 @@ static BOOL vm_verify_engine_chain(uint64_t enginePtr) {
     uint64_t world = vm_read64(viewport + VM_OFF_GAMEVIEWPORT_WORLD);
     if (!vm_ptr_valid(world)) return NO;
     uint64_t level = vm_read64(world + VM_OFF_UWORLD_PERSISTENT_LEVEL);
-    return vm_ptr_valid(level);
+    if (!vm_ptr_valid(level)) return NO;
+    // Extra validation: actors array must have sane count (matches washou-esp)
+    uint64_t actorsData = vm_read64(level + VM_OFF_LEVEL_ACTORS);
+    if (!vm_ptr_valid(actorsData)) return NO;
+    uint32_t actorsCount = vm_read32(level + VM_OFF_LEVEL_ACTORS + 8);
+    if (actorsCount == 0 || actorsCount > 200000) return NO;
+    // World → GameInstance → LocalPlayers (1-8 players expected)
+    uint64_t gi = vm_read64(world + VM_OFF_UWORLD_OWNING_GAME_INSTANCE);
+    if (vm_ptr_valid(gi)) {
+        uint32_t lpn = vm_read32(gi + VM_OFF_GAMEINSTANCE_LOCAL_PLAYERS + 8);
+        if (lpn > 8) return NO;
+    }
+    return YES;
+}
+
+// Bulk scan: reads 256KB chunks and checks every 8-byte slot — >1000x faster
+// than per-slot syscalls. Matches washou-esp's proven scan pattern.
+static uint64_t vm_scan_engine_region(uint64_t start, uint64_t end) {
+    static uint8_t buf[0x40000];  // 256KB
+    int cands = 0;
+    for (uint64_t a = start; a < end; ) {
+        uint64_t chunk = end - a;
+        if (chunk > sizeof(buf)) chunk = sizeof(buf);
+        if (vm_safe_read(a, buf, (size_t)chunk) != 0) {
+            // Page-by-page fallback for unmapped ranges
+            for (uint64_t pg = a; pg < a + chunk; pg += 0x4000) {
+                if (vm_safe_read(pg, buf, 0x4000) != 0) continue;
+                for (size_t off = 0; off + 8 <= 0x4000; off += 8) {
+                    uint64_t v; memcpy(&v, buf + off, 8);
+                    if (!vm_ptr_valid(v)) continue;
+                    if (++cands > 30000) return 0;
+                    if (vm_verify_engine_chain(v)) return pg + off;
+                }
+            }
+            a += chunk;
+            continue;
+        }
+        for (size_t off = 0; off + 8 <= chunk; off += 8) {
+            uint64_t v; memcpy(&v, buf + off, 8);
+            if (!vm_ptr_valid(v)) continue;
+            if (++cands > 30000) return 0;
+            if (vm_verify_engine_chain(v)) return a + off;
+        }
+        a += chunk;
+    }
+    return 0;
 }
 
 BOOL VMReaderLocate(void) {
     if (!g_imageBase) g_imageBase = vm_find_image_base();
     if (!g_imageBase) return NO;
 
-    // Fast path: try the v1.25 baseline hint first.
+    // 1. v1.25 baseline hint
     uint64_t hintSlot = g_imageBase + VM_GENGINE_HINT;
     if (vm_verify_engine_chain(vm_read64(hintSlot))) {
         g_gengine_slot = hintSlot;
         return YES;
     }
 
-    // Narrow scan around the hint first (fast), then widen if needed.
-    const uint64_t deltas[] = { 0x400000ULL, 0x1000000ULL, 0x4000000ULL };
-    for (int i = 0; i < 3; i++) {
-        uint64_t delta = deltas[i];
-        uint64_t lo = hintSlot > delta ? hintSlot - delta : g_imageBase;
-        uint64_t hi = hintSlot + delta;
-        for (uint64_t slot = lo; slot < hi; slot += 8) {
-            uint64_t candidate = vm_read64(slot);
-            if (!vm_ptr_valid(candidate)) continue;
-            if (vm_verify_engine_chain(candidate)) {
-                g_gengine_slot = slot;
-                return YES;
-            }
-        }
+    // 2. 64MB window in standard __DATA range
+    uint64_t slot = vm_scan_engine_region(g_imageBase + 0x08000000ULL,
+                                          g_imageBase + 0x0C000000ULL);
+    // 3. 256MB window fallback
+    if (!slot) {
+        slot = vm_scan_engine_region(g_imageBase + 0x04000000ULL,
+                                     g_imageBase + 0x14000000ULL);
     }
-    return NO;
+    if (!slot) return NO;
+    g_gengine_slot = slot;
+    return YES;
 }
 
 void VMReaderSetViewport(float w, float h) {
