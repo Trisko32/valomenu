@@ -432,17 +432,32 @@ void VMReaderDumpToFile(void) {
         g_stats.totalActors, g_stats.passedPlayerState, g_stats.passedRoot, g_stats.passedOnScreen];
 
     if (!g_gengine_slot) {
-        // Dump a raw strip of __DATA around the hint to help find GEngine manually.
-        uint64_t scanBase = g_imageBase + VM_GENGINE_HINT;
-        [out appendFormat:@"\n== NO GEngine slot found. Raw __DATA scan around hint (0x%llx ±256KB) ==\n", scanBase];
-        for (int pass = 0; pass < 16; pass++) {
-            uint64_t base = scanBase - 0x20000 + pass * 0x4000;
-            uint64_t vals[4];
-            if (vm_safe_read(base, vals, 32) == 0) {
-                [out appendFormat:@"  +0x%llx : %016llx %016llx %016llx %016llx\n",
-                    base - g_imageBase, vals[0], vals[1], vals[2], vals[3]];
+        [out appendFormat:@"\n== NO GEngine locked. Scanning __DATA for candidate UObject pointers ==\n"];
+        // Widely scan __DATA for any slot containing a valid UObject pointer
+        // (heap range + vtable in image). Dump the top 20 candidates with their
+        // surrounding context so we can analyze offsets offline.
+        int found = 0;
+        static uint8_t buf[0x40000];
+        uint64_t scanLo = g_imageBase + 0x08000000ULL;
+        uint64_t scanHi = g_imageBase + 0x0c000000ULL;
+        for (uint64_t a = scanLo; a < scanHi && found < 20; ) {
+            uint64_t chunk = scanHi - a;
+            if (chunk > sizeof(buf)) chunk = sizeof(buf);
+            if (vm_safe_read(a, buf, chunk) != 0) { a += chunk; continue; }
+            for (size_t off = 0; off + 8 <= chunk && found < 20; off += 8) {
+                uint64_t v; memcpy(&v, buf + off, 8);
+                if (!vm_ptr_is_uobject(v)) continue;
+                if (!vm_vtable_in_image(v)) continue;
+                // Found a plausible UObject pointer — dump it + its first 0x800 bytes
+                uint64_t slotVA = a + off;
+                [out appendFormat:@"\n-- Candidate %d: slot=0x%llx (image+0x%llx) -> uobject=0x%llx --\n",
+                    found, slotVA, slotVA - g_imageBase, v];
+                vm_dump_struct(out, "candidate", v, 0x800);
+                found++;
             }
+            a += chunk;
         }
+        [out appendFormat:@"\nTotal candidates dumped: %d\n", found];
         vm_write_dump(out);
         return;
     }
