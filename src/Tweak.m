@@ -28,7 +28,7 @@ static void vm_build_overlay(void) {
     if (!sc) return;
     g_overlayWindow = [[UIWindow alloc] initWithWindowScene:sc];
     g_overlayWindow.frame = UIScreen.mainScreen.bounds;
-    g_overlayWindow.windowLevel = UIWindowLevelAlert + 100;
+    g_overlayWindow.windowLevel = (UIWindowLevel)10000;  // above everything
     g_overlayWindow.userInteractionEnabled = NO;
     g_overlayWindow.backgroundColor = UIColor.clearColor;
 
@@ -38,6 +38,22 @@ static void vm_build_overlay(void) {
     g_esp = [[VMESPView alloc] initWithFrame:UIScreen.mainScreen.bounds];
     g_esp.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [vc.view addSubview:g_esp];
+
+    // PROOF-OF-LIFE badge: always-visible red/green dot in top-left corner.
+    // If you see this, the dylib is loaded and the overlay window is live.
+    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(20, 60, 18, 18)];
+    badge.backgroundColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
+    badge.layer.cornerRadius = 9;
+    badge.layer.borderColor = UIColor.blackColor.CGColor;
+    badge.layer.borderWidth = 2;
+    [vc.view addSubview:badge];
+
+    UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(44, 56, 180, 24)];
+    tag.text = @"VALOMENU LOADED";
+    tag.textColor = [UIColor colorWithRed:0.20 green:0.90 blue:0.30 alpha:1.0];
+    tag.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    [vc.view addSubview:tag];
+
     g_overlayWindow.rootViewController = vc;
     g_overlayWindow.hidden = NO;
 
@@ -83,11 +99,17 @@ static void vm_tick(void) {
     });
 }
 
+static void vm_try_bootstrap(int attempt);
+
 static void vm_bootstrap_ui(void) {
-    if (!VMReaderInit()) return;
+    // Init reader (optional — we still want UI even if reader can't find game yet)
+    (void)VMReaderInit();
     vm_build_overlay();
+    if (!g_overlayWindow) {
+        // Scene not ready — retry
+        return;
+    }
     vm_install_gesture();
-    // Auto-open menu on launch. Floating menu is draggable, 3-finger tap hides/shows.
     VMPresentMenu();
     g_menu_open = YES;
     NSTimeInterval interval = 1.0 / (NSTimeInterval)VM_REFRESH_HZ;
@@ -100,18 +122,32 @@ static void vm_bootstrap_ui(void) {
     }];
 }
 
+static void vm_try_bootstrap(int attempt) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        vm_bootstrap_ui();
+        if (!g_overlayWindow && attempt < 30) {
+            // Scene not ready yet. Retry every 500ms, up to 15s total.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)),
+                           dispatch_get_main_queue(), ^{
+                vm_try_bootstrap(attempt + 1);
+            });
+        }
+    });
+}
+
 __attribute__((constructor))
 static void vm_ctor(void) {
+    // Activate EVERYWHERE for debugging (skip bundle check — easier to know if load fires).
+    // Once confirmed working, re-enable the bundle check.
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
-    if (![bid isEqualToString:VM_TARGET_BUNDLE]) return;
+    if (bid && ![bid isEqualToString:VM_TARGET_BUNDLE]) return;
 
-    // Install evasion IMMEDIATELY (before any other framework can scan us).
     VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
     VMInstallACBypass();
 
-    // Defer UI bootstrap — UIApplication isn't live until main() starts.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+    // First try after 1s, then retry if needed.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        vm_bootstrap_ui();
+        vm_try_bootstrap(0);
     });
 }
