@@ -32,15 +32,25 @@ jobs:
           echo "$THEOS/bin" >> $GITHUB_PATH
           git clone --recursive https://github.com/theos/theos.git $THEOS
           echo "=== theos clone done ==="
-          ls $THEOS
 
+          # Install iOS toolchain for Linux (theos expects $THEOS/toolchain/linux/iphone/bin/clang)
+          mkdir -p $THEOS/toolchain/linux
+          cd $THEOS/toolchain/linux
+          curl -fsSL -o iOSToolchain.tar.xz \
+            "https://github.com/L1ghtmann/llvm-project/releases/download/swift-5.9-DEVELOPMENT-SNAPSHOT-2023-09-11-a/iOSToolchain.tar.xz"
+          tar -xf iOSToolchain.tar.xz
+          mv iOSToolchain iphone || mv *Toolchain iphone || true
+          ls iphone/bin/ | head -10
+          rm -f iOSToolchain.tar.xz
+
+          # Install SDKs
           curl -fsSL -o /tmp/sdks.tar.gz https://github.com/theos/sdks/archive/refs/heads/master.tar.gz
           tar -xzf /tmp/sdks.tar.gz -C /tmp
-          echo "=== extracted sdks ==="
-          ls /tmp/sdks-master/ | head
           mv /tmp/sdks-master/*.sdk $THEOS/sdks/ || echo "WARN: no sdks moved"
           echo "=== final SDKs ==="
           ls $THEOS/sdks/
+          echo "=== final toolchain bins ==="
+          ls $THEOS/toolchain/linux/iphone/bin/ | head
 
       - name: Build library
         run: |
