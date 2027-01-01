@@ -86,8 +86,13 @@ void VMSetSharedESPView(VMESPView *v) { g_sharedESPView = v; }
         [close.heightAnchor constraintEqualToConstant:36],
     ]];
 
+    // Make the title bar the only draggable area so pan doesn't steal switch taps.
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onDrag:)];
-    [self.view addGestureRecognizer:pan];
+    pan.cancelsTouchesInView = NO;
+    pan.delaysTouchesBegan = NO;
+    pan.delaysTouchesEnded = NO;
+    title.userInteractionEnabled = YES;
+    [title addGestureRecognizer:pan];
 }
 
 - (void)onClose { VMDismissMenu(); }
@@ -113,7 +118,8 @@ void VMPresentMenu(void) {
         if (!scene) return;
         g_menuWindow = [[UIWindow alloc] initWithWindowScene:scene];
         g_menuWindow.frame = CGRectMake(40, 120, 300, 380);
-        g_menuWindow.windowLevel = UIWindowLevelAlert + 200;
+        // Menu above the ESP overlay (10000) so its UISwitch children receive taps.
+        g_menuWindow.windowLevel = (UIWindowLevel)10001;
         g_menuWindow.backgroundColor = UIColor.clearColor;
         VMModMenuVC *vc = [VMModMenuVC new];
         g_menuWindow.rootViewController = vc;

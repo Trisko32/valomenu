@@ -113,14 +113,45 @@ BOOL VMReaderInit(void) {
     return g_imageBase != 0;
 }
 
+static inline BOOL vm_ptr_valid(uint64_t p) {
+    return p > 0x100000000ULL && p < 0x0000800000000000ULL;
+}
+
+static BOOL vm_verify_engine_chain(uint64_t enginePtr) {
+    if (!vm_ptr_valid(enginePtr)) return NO;
+    uint64_t viewport = vm_read64(enginePtr + VM_OFF_UENGINE_GAMEVIEWPORT);
+    if (!vm_ptr_valid(viewport)) return NO;
+    uint64_t world = vm_read64(viewport + VM_OFF_GAMEVIEWPORT_WORLD);
+    if (!vm_ptr_valid(world)) return NO;
+    uint64_t level = vm_read64(world + VM_OFF_UWORLD_PERSISTENT_LEVEL);
+    return vm_ptr_valid(level);
+}
+
 BOOL VMReaderLocate(void) {
     if (!g_imageBase) g_imageBase = vm_find_image_base();
     if (!g_imageBase) return NO;
-    uint64_t slot = g_imageBase + VM_GENGINE_HINT;
-    uint64_t engine = vm_read64(slot);
-    if (engine > 0x100000000ULL && engine < 0x7fffffffffffULL) {
-        g_gengine_slot = slot;
+
+    // Fast path: try the v1.25 baseline hint first.
+    uint64_t hintSlot = g_imageBase + VM_GENGINE_HINT;
+    if (vm_verify_engine_chain(vm_read64(hintSlot))) {
+        g_gengine_slot = hintSlot;
         return YES;
+    }
+
+    // Narrow scan around the hint first (fast), then widen if needed.
+    const uint64_t deltas[] = { 0x400000ULL, 0x1000000ULL, 0x4000000ULL };
+    for (int i = 0; i < 3; i++) {
+        uint64_t delta = deltas[i];
+        uint64_t lo = hintSlot > delta ? hintSlot - delta : g_imageBase;
+        uint64_t hi = hintSlot + delta;
+        for (uint64_t slot = lo; slot < hi; slot += 8) {
+            uint64_t candidate = vm_read64(slot);
+            if (!vm_ptr_valid(candidate)) continue;
+            if (vm_verify_engine_chain(candidate)) {
+                g_gengine_slot = slot;
+                return YES;
+            }
+        }
     }
     return NO;
 }
