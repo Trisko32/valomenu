@@ -32,25 +32,23 @@ jobs:
           # iOS toolchain — follow redirects, stream-extract
           mkdir -p $THEOS/toolchain
           cd $THEOS/toolchain
-          echo "=== Downloading iOSToolchain.tar.xz ==="
-          curl -fvL -o /tmp/iOSToolchain.tar.xz \
-            "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain.tar.xz" 2>&1 | tail -20
+          echo "=== Downloading iOSToolchain-x86_64.tar.xz ==="
+          curl -fL -o /tmp/iOSToolchain.tar.xz \
+            "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz"
           ls -la /tmp/iOSToolchain.tar.xz
           echo "=== Extracting ==="
           tar -xJf /tmp/iOSToolchain.tar.xz -C $THEOS/toolchain
-          echo "=== After extraction: listing toolchain dir ==="
+          echo "=== After extraction ==="
           ls -la $THEOS/toolchain/
-          # The tar typically creates "iOSToolchain/" folder — move to linux/iphone
-          EXTRACTED=$(ls -d $THEOS/toolchain/*Toolchain* 2>/dev/null | head -1)
+          EXTRACTED=$(ls -d $THEOS/toolchain/*/ 2>/dev/null | grep -i toolchain | head -1)
           echo "EXTRACTED=$EXTRACTED"
+          mkdir -p $THEOS/toolchain/linux
           if [ -n "$EXTRACTED" ]; then
-            mkdir -p $THEOS/toolchain/linux
             mv "$EXTRACTED" $THEOS/toolchain/linux/iphone
           fi
-          echo "=== Final toolchain layout ==="
-          ls -la $THEOS/toolchain/linux/iphone/bin/ 2>&1 | head -20
+          echo "=== Final layout ==="
+          ls -la $THEOS/toolchain/linux/iphone/bin/ | head -20
           test -x $THEOS/toolchain/linux/iphone/bin/clang
-          echo "=== clang version ==="
           $THEOS/toolchain/linux/iphone/bin/clang --version
 
           # SDKs
