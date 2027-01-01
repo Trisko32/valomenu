@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 #import "config.h"
 #import "hide_dylib.h"
+#import "ac_bypass.h"
 #import "ue4_reader.h"
 #import "esp_view.h"
 #import "mod_menu.h"
@@ -81,6 +82,7 @@ static void vm_tick(void) {
 
 static void vm_bootstrap(void) {
     VMHideDylibFromDyld(VM_DYLIB_NAME_HINT);
+    VMInstallACBypass();
 
     if (!VMReaderInit()) return;
 
