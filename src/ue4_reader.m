@@ -96,26 +96,47 @@ BOOL VMReaderInit(void) {
     return g_imageBase != 0;
 }
 
+// UObject heap on iOS arm64 typically starts at 0x200000000+.
+// Pointers in image range (0x100...) are class metadata, not live UObjects.
 static inline BOOL vm_ptr_valid(uint64_t p) {
     return p > 0x100000000ULL && p < 0x0000800000000000ULL;
 }
 
+static inline BOOL vm_ptr_is_uobject(uint64_t p) {
+    return p > 0x200000000ULL && p < 0x0000800000000000ULL;
+}
+
+// UObject vtable pointer must live in the main image's __DATA_CONST / __TEXT.
+static inline BOOL vm_vtable_in_image(uint64_t ptr) {
+    uint64_t vt = vm_read64(ptr);
+    return vt >= g_imageBase && vt < g_imageBase + 0x0c000000ULL;
+}
+
 static BOOL vm_verify_engine_chain(uint64_t enginePtr) {
-    if (!vm_ptr_valid(enginePtr)) return NO;
+    if (!vm_ptr_is_uobject(enginePtr)) return NO;
+    if (!vm_vtable_in_image(enginePtr)) return NO;
+
     uint64_t viewport = vm_read64(enginePtr + VM_OFF_UENGINE_GAMEVIEWPORT);
-    if (!vm_ptr_valid(viewport)) return NO;
+    if (!vm_ptr_is_uobject(viewport)) return NO;
+    if (!vm_vtable_in_image(viewport)) return NO;
+
     uint64_t world = vm_read64(viewport + VM_OFF_GAMEVIEWPORT_WORLD);
-    if (!vm_ptr_valid(world)) return NO;
+    if (!vm_ptr_is_uobject(world)) return NO;
+    if (!vm_vtable_in_image(world)) return NO;
+
     uint64_t level = vm_read64(world + VM_OFF_UWORLD_PERSISTENT_LEVEL);
-    if (!vm_ptr_valid(level)) return NO;
-    // Extra validation: actors array must have sane count (matches washou-esp)
+    if (!vm_ptr_is_uobject(level)) return NO;
+    if (!vm_vtable_in_image(level)) return NO;
+
     uint64_t actorsData = vm_read64(level + VM_OFF_LEVEL_ACTORS);
-    if (!vm_ptr_valid(actorsData)) return NO;
+    if (!vm_ptr_is_uobject(actorsData)) return NO;
     uint32_t actorsCount = vm_read32(level + VM_OFF_LEVEL_ACTORS + 8);
-    if (actorsCount == 0 || actorsCount > 200000) return NO;
-    // World → GameInstance → LocalPlayers (1-8 players expected)
+    // Real worlds have many actors — tighter bound rules out metadata tables.
+    if (actorsCount < 5 || actorsCount > 200000) return NO;
+
     uint64_t gi = vm_read64(world + VM_OFF_UWORLD_OWNING_GAME_INSTANCE);
-    if (vm_ptr_valid(gi)) {
+    if (vm_ptr_is_uobject(gi)) {
+        if (!vm_vtable_in_image(gi)) return NO;
         uint32_t lpn = vm_read32(gi + VM_OFF_GAMEINSTANCE_LOCAL_PLAYERS + 8);
         if (lpn > 8) return NO;
     }

@@ -157,6 +157,37 @@ def main():
         shutil.copy2(dylib_src, dylib_dst)
         print(f"[2/4] Copied {dylib_src.name} -> {dylib_dst.relative_to(tmp_p)}")
 
+        # Patch Info.plist — enable UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace
+        # so iMazing / Files app can access Documents.
+        info_plist = app_dir / "Info.plist"
+        if info_plist.is_file():
+            with open(info_plist, "rb") as f:
+                pl = f.read()
+            # Binary plist? Try simple text replace first for xml.
+            if pl[:5] == b"bplist":
+                # Convert to xml via plistlib
+                import plistlib
+                d = plistlib.loads(pl)
+                d["UIFileSharingEnabled"] = True
+                d["LSSupportsOpeningDocumentsInPlace"] = True
+                with open(info_plist, "wb") as f:
+                    f.write(plistlib.dumps(d, fmt=plistlib.FMT_BINARY))
+                print("      Patched Info.plist (binary) with UIFileSharingEnabled=true")
+            else:
+                # XML plist
+                new_pl = pl.replace(b"<key>UIFileSharingEnabled</key>\n\t<false/>",
+                                    b"<key>UIFileSharingEnabled</key>\n\t<true/>")
+                if new_pl == pl:
+                    # key not present, inject before </dict>
+                    new_pl = pl.replace(
+                        b"</dict>\n</plist>",
+                        b"\t<key>UIFileSharingEnabled</key>\n\t<true/>\n\t<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>\n</dict>\n</plist>",
+                        1,
+                    )
+                with open(info_plist, "wb") as f:
+                    f.write(new_pl)
+                print("      Patched Info.plist (xml) with UIFileSharingEnabled=true")
+
         # Patch main binary
         app_binary = app_dir / app_dir.stem
         if not app_binary.is_file():
