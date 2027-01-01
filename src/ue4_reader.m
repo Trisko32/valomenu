@@ -5,8 +5,8 @@
 #import <Foundation/Foundation.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
-#include <signal.h>
-#include <setjmp.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <math.h>
 #include <string.h>
@@ -22,40 +22,29 @@ static int g_entityCount = 0;
 static VMCamera g_camera = {0};
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static __thread sigjmp_buf g_jmp;
-static __thread int g_in_guarded = 0;
-
-static void vm_sigbus_handler(int sig) {
-    if (g_in_guarded) siglongjmp(g_jmp, 1);
-    else signal(sig, SIG_DFL), raise(sig);
+// Safe memory reads via Mach. Never crashes on bad pointer — returns failure.
+// We DO NOT install signal handlers (would trample CrashSight/FanJi crash hooks
+// and destabilize the process).
+static inline int vm_safe_read(uint64_t addr, void *dst, size_t len) {
+    if (!addr) return -1;
+    mach_vm_size_t out = 0;
+    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
+                                               (mach_vm_address_t)addr,
+                                               (mach_vm_size_t)len,
+                                               (mach_vm_address_t)(uintptr_t)dst,
+                                               &out);
+    return (kr == KERN_SUCCESS && out == len) ? 0 : -1;
 }
-
-static void vm_install_sigs(void) {
-    static int installed = 0;
-    if (installed) return;
-    signal(SIGBUS, vm_sigbus_handler);
-    signal(SIGSEGV, vm_sigbus_handler);
-    installed = 1;
-}
-
-#define VM_GUARD_BEGIN()  do { g_in_guarded = 1; if (sigsetjmp(g_jmp, 1) == 0) {
-#define VM_GUARD_END()    } g_in_guarded = 0; } while (0)
 
 static inline uint64_t vm_read64(uint64_t a) {
-    if (!a) return 0;
     uint64_t v = 0;
-    VM_GUARD_BEGIN();
-        v = *(volatile uint64_t *)a;
-    VM_GUARD_END();
+    if (vm_safe_read(a, &v, 8) != 0) return 0;
     return v;
 }
 
 static inline uint32_t vm_read32(uint64_t a) {
-    if (!a) return 0;
     uint32_t v = 0;
-    VM_GUARD_BEGIN();
-        v = *(volatile uint32_t *)a;
-    VM_GUARD_END();
+    if (vm_safe_read(a, &v, 4) != 0) return 0;
     return v;
 }
 
@@ -65,31 +54,18 @@ static inline float vm_readf(uint64_t a) {
 }
 
 static inline void vm_read_bytes(uint64_t a, void *dst, size_t n) {
-    if (!a) { memset(dst, 0, n); return; }
-    VM_GUARD_BEGIN();
-        memcpy(dst, (const void *)a, n);
-    VM_GUARD_END();
+    if (vm_safe_read(a, dst, n) != 0) memset(dst, 0, n);
 }
 
 static inline VMVec3 vm_read_vec3(uint64_t a) {
     VMVec3 v = {0};
-    if (!a) return v;
-    VM_GUARD_BEGIN();
-        v.x = ((volatile float *)a)[0];
-        v.y = ((volatile float *)a)[1];
-        v.z = ((volatile float *)a)[2];
-    VM_GUARD_END();
+    vm_safe_read(a, &v, 12);
     return v;
 }
 
 static inline VMRot vm_read_rot(uint64_t a) {
     VMRot r = {0};
-    if (!a) return r;
-    VM_GUARD_BEGIN();
-        r.pitch = ((volatile float *)a)[0];
-        r.yaw   = ((volatile float *)a)[1];
-        r.roll  = ((volatile float *)a)[2];
-    VM_GUARD_END();
+    vm_safe_read(a, &r, 12);
     return r;
 }
 
@@ -108,7 +84,6 @@ static uint64_t vm_find_image_base(void) {
 }
 
 BOOL VMReaderInit(void) {
-    vm_install_sigs();
     g_imageBase = vm_find_image_base();
     return g_imageBase != 0;
 }
